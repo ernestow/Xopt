@@ -67,6 +67,7 @@ LINT=0
 pre-commit run --all-files --show-diff-on-failure 2>&1 | tee "$EVIDENCE/lint.log" || LINT=$?
 git status --short --branch
 printf 'Notebook failures: %s\nLint return code: %s\nEvidence: %s\n' "$FAIL" "$LINT" "$EVIDENCE"
-test "$FAIL" -eq 0 && test "$LINT" -eq 0
+test "$FAIL" -eq 0
+test "$LINT" -eq 0
 test -z "$(git status --porcelain)"
 )
