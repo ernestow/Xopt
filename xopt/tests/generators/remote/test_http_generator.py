@@ -2250,3 +2250,36 @@ def test_native_numerics_remote(in_process_app):
     remote = server._sessions[wrapper._session_id].generator
     assert remote.numerical_optimizer.name == "native_LBFGS"
     assert remote.gp_constructor.train_method == "native_lbfgs"
+
+
+@pytest.mark.parametrize("method", ["lbfgs", "adam", "native_lbfgs"])
+@pytest.mark.parametrize("as_dict", [False, True])
+def test_train_config_http_roundtrip(in_process_app, method, as_dict):
+    from xopt.generators.bayesian.models.standard import (
+        AdamNumericalOptimizerConfig,
+        LBFGSNumericalOptimizerConfig,
+        StandardModelConstructor,
+    )
+    from xopt.generators.bayesian.upper_confidence_bound import (
+        UpperConfidenceBoundGenerator,
+    )
+
+    config = (
+        AdamNumericalOptimizerConfig(lr=0.023)
+        if method == "adam"
+        else LBFGSNumericalOptimizerConfig(maxiter=123, gtol=2e-6)
+    )
+    server, wrap = in_process_app
+    wrapper = wrap(
+        UpperConfidenceBoundGenerator(
+            vocs=BO_VOCS,
+            gp_constructor=StandardModelConstructor(
+                train_method=method,
+                train_config=config.model_dump() if as_dict else config,
+            ),
+        )
+    )
+    session = wrapper._ensure_session()
+    remote = server._sessions[session].generator
+    assert remote.gp_constructor.train_method == method
+    assert remote.gp_constructor.train_config.model_dump() == config.model_dump()

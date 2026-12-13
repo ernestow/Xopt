@@ -1,6 +1,7 @@
 name: Test Notebooks
 
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches-ignore:

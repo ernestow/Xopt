@@ -1,19 +1,51 @@
 """Opt-in FP64 GP fitting using the Phase 6 native box solver."""
 
 from copy import deepcopy
+from functools import partial
+from time import monotonic
+import warnings
+from math import isfinite
+
+from botorch.exceptions import OptimizationWarning
+from botorch.optim.core import OptimizationResult, OptimizationStatus
 
 import torch
-from botorch.optim.closures import get_loss_closure_with_grads
+from botorch.optim.closures import get_loss_closure, get_loss_closure_with_grads
 from botorch.optim.utils import get_parameters_and_bounds
 
 
-def fit_native_gp(mll, *, maxiter=500, gtol=1e-5, ftol=2.2e-9):
-    """Fit the joint negative MLL, retaining shared parameters and raw bounds."""
-    from torch_numerics import minimize_lbfgsb
-
-    params, bounds = get_parameters_and_bounds(mll, requires_grad=True)
+def fit_native_gp(
+    mll,
+    parameters=None,
+    bounds=None,
+    closure=None,
+    closure_kwargs=None,
+    options=None,
+    callback=None,
+    timeout_sec=None,
+):
+    """BoTorch optimizer hook for the joint FP64 negative MLL."""
+    if timeout_sec is not None or callback is not None:
+        raise NotImplementedError(
+            "Native GP fitting does not support timeout or callback"
+        )
+    try:
+        from torch_numerics import minimize_batched, minimize_lbfgsb
+    except ModuleNotFoundError as exc:
+        if exc.name != "torch_numerics":
+            raise
+        raise ImportError(
+            "native_lbfgs requires torch_numerics; see docs/native-numerics/README.md"
+        ) from exc
+    started = monotonic()
+    options = dict(options or {})
+    if set(options) - {"maxiter", "gtol", "ftol"}:
+        raise NotImplementedError("Unsupported native GP optimizer options")
+    defaults, raw_bounds = get_parameters_and_bounds(mll, requires_grad=True)
+    params = defaults if parameters is None else parameters
+    bounds = {**raw_bounds, **(bounds or {})}
     if not params:
-        return mll.eval()
+        raise ValueError("Native GP fitting requires trainable parameters")
     tensors = list(params.values())
     device = tensors[0].device
     if any(p.dtype != torch.float64 or p.device != device for p in tensors):
@@ -23,6 +55,13 @@ def fit_native_gp(mll, *, maxiter=500, gtol=1e-5, ftol=2.2e-9):
         for p in list(mll.parameters()) + list(mll.buffers())
     ):
         raise ValueError("Native GP model requires FP64 on one device")
+    batch_shape = getattr(mll.model, "_aug_batch_shape", torch.Size())
+    independent = (
+        closure is None
+        and closure_kwargs is None
+        and batch_shape.numel() > 1
+        and all(p.shape[: len(batch_shape)] == batch_shape for p in tensors)
+    )
     sizes = [p.numel() for p in tensors]
     x0 = torch.cat([p.detach().reshape(-1) for p in tensors])
     lower, upper = [], []
@@ -48,11 +87,93 @@ def fit_native_gp(mll, *, maxiter=500, gtol=1e-5, ftol=2.2e-9):
             for p, part in zip(tensors, z.split(sizes)):
                 p.copy_(part.reshape_as(p))
 
+    def valid_result(x, fun, grad, lo, hi):
+        return (
+            x.shape == lo.shape
+            and grad.shape == x.shape
+            and x.dtype == grad.dtype == torch.float64
+            and x.device == grad.device == device
+            and bool(torch.isfinite(x).all())
+            and bool(torch.isfinite(grad).all())
+            and bool(
+                torch.isfinite(
+                    torch.as_tensor(fun, dtype=torch.float64, device=device)
+                ).all()
+            )
+            and bool(((x >= lo) & (x <= hi)).all())
+        )
+
     snapshot = deepcopy(mll.state_dict())
     modes = [(module, module.training) for module in mll.modules()]
     try:
-        mll.train()
-        closure = get_loss_closure_with_grads(mll, parameters=params)
+        if independent:
+            batch_size = batch_shape.numel()
+            widths = [size // batch_size for size in sizes]
+
+            def pack(parts):
+                return torch.cat([p.reshape(batch_size, -1) for p in parts], dim=1)
+
+            def assign_rows(z):
+                with torch.no_grad():
+                    for p, part in zip(tensors, z.split(widths, dim=1)):
+                        p.copy_(part.reshape_as(p))
+
+            forward = get_loss_closure(mll)
+
+            def row_objective(z):
+                assign_rows(z)
+                loss = forward().reshape(batch_size)
+                if loss.dtype != torch.float64 or loss.device != device:
+                    raise ValueError("Native GP loss must be FP64 on the solver device")
+                grads = torch.autograd.grad(loss.sum(), tensors, allow_unused=True)
+                gradient = pack(
+                    [
+                        torch.zeros_like(p) if g is None else g.detach()
+                        for p, g in zip(tensors, grads)
+                    ]
+                )
+                return loss.detach() + ((z - z.detach()) * gradient).sum(dim=1)
+
+            result = minimize_batched(
+                row_objective,
+                pack([p.detach() for p in tensors]),
+                pack(lower),
+                pack(upper),
+                **options,
+            )
+            codes = result.status.tolist()
+            failed = any(code < 0 for code in codes)
+            status = (
+                OptimizationStatus.FAILURE
+                if any(code not in (1, 2, -2) for code in codes)
+                else OptimizationStatus.STOPPED
+                if failed
+                else OptimizationStatus.SUCCESS
+            )
+            message = f"Native GP batch statuses: {codes}"
+            if not valid_result(
+                result.x, result.fun, result.grad, pack(lower), pack(upper)
+            ):
+                status = OptimizationStatus.FAILURE
+                message += "; invalid numerical result"
+            if status == OptimizationStatus.FAILURE:
+                mll.load_state_dict(snapshot)
+                warnings.warn(message, OptimizationWarning)
+            else:
+                assign_rows(result.x)
+            mll.zero_grad(set_to_none=True)
+            return OptimizationResult(
+                step=int(result.nit.max()),
+                fval=float(result.fun.sum()),
+                status=status,
+                runtime=monotonic() - started,
+                message=message,
+            )
+
+        if closure is None:
+            closure = get_loss_closure_with_grads(mll, parameters=params)
+        if closure_kwargs is not None:
+            closure = partial(closure, **closure_kwargs)
 
         def objective(z):
             assign(z)
@@ -84,15 +205,34 @@ def fit_native_gp(mll, *, maxiter=500, gtol=1e-5, ftol=2.2e-9):
             x0,
             torch.cat(lower),
             torch.cat(upper),
-            maxiter=maxiter,
-            gtol=gtol,
-            ftol=ftol,
+            **options,
         )
-        if not result.success:
-            raise RuntimeError(f"Native GP fitting failed: {result.message}")
-        assign(result.x)
+        status = (
+            OptimizationStatus.SUCCESS
+            if result.success
+            else OptimizationStatus.STOPPED
+            if result.message == "ITERATION_LIMIT"
+            else OptimizationStatus.FAILURE
+        )
+        message = result.message
+        if not isfinite(result.fun) or not valid_result(
+            result.x, result.fun, result.grad, torch.cat(lower), torch.cat(upper)
+        ):
+            status = OptimizationStatus.FAILURE
+            message += "; invalid numerical result"
+        if status == OptimizationStatus.FAILURE:
+            mll.load_state_dict(snapshot)
+            warnings.warn(f"Native GP optimizer failed: {message}", OptimizationWarning)
+        else:
+            assign(result.x)
         mll.zero_grad(set_to_none=True)
-        return mll.eval()
+        return OptimizationResult(
+            step=result.nit,
+            fval=result.fun,
+            status=status,
+            runtime=monotonic() - started,
+            message=message,
+        )
     except Exception:
         mll.load_state_dict(snapshot)
         mll.zero_grad(set_to_none=True)

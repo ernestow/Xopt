@@ -147,3 +147,25 @@ def test_native_restart_acceptance(device, monkeypatch, case):
         assert result.dtype == torch.float64
         assert result.device.type == device
         torch.testing.assert_close(result, bounds.new_tensor([[0.5]]), atol=0, rtol=0)
+
+
+@pytest.mark.parametrize("method", ["lbfgs", "adam", "native_lbfgs"])
+@pytest.mark.parametrize("as_dict", [False, True])
+def test_train_config_roundtrip(method, as_dict):
+    from xopt.generators.bayesian.models.standard import AdamNumericalOptimizerConfig
+
+    config = (
+        AdamNumericalOptimizerConfig(lr=0.023)
+        if method == "adam"
+        else LBFGSNumericalOptimizerConfig(maxiter=123, gtol=2e-6)
+    )
+    constructor = StandardModelConstructor(
+        train_method=method, train_config=config.model_dump() if as_dict else config
+    )
+    generator = UpperConfidenceBoundGenerator(
+        vocs=sinusoid_vocs, gp_constructor=constructor
+    )
+    restored = UpperConfidenceBoundGenerator.model_validate_json(
+        generator.model_dump_json()
+    )
+    assert restored.gp_constructor.train_config.model_dump() == config.model_dump()

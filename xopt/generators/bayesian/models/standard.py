@@ -470,7 +470,20 @@ class StandardModelConstructor(ModelConstructor):
                 raise NotImplementedError(
                     "Native GP fitting does not support timeout or train_kwargs"
                 )
-            fit_native_gp(mll, maxiter=cfg.maxiter, gtol=cfg.gtol, ftol=cfg.ftol)
+            try:
+                fit_gpytorch_mll(
+                    mll,
+                    optimizer=fit_native_gp,
+                    optimizer_kwargs={
+                        "options": {
+                            "maxiter": cfg.maxiter,
+                            "gtol": cfg.gtol,
+                            "ftol": cfg.ftol,
+                        }
+                    },
+                )
+            except ModelFittingError:
+                warnings.warn("Model fitting failed. Returning untrained model.")
             return model
 
         tr_kwargs = self.train_kwargs if self.train_kwargs is not None else {}

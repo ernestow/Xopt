@@ -243,7 +243,14 @@ class NativeLBFGSOptimizer(NumericalOptimizer):
             starts.dtype != torch.float64 or starts.device != bounds.device
         ):
             raise ValueError("Native acquisition starts must match FP64 bounds device")
-        from torch_numerics.adapters.botorch import NativeCandidateGenerator
+        try:
+            from torch_numerics.adapters.botorch import NativeCandidateGenerator
+        except ModuleNotFoundError as exc:
+            if exc.name != "torch_numerics":
+                raise
+            raise ImportError(
+                "native_LBFGS requires torch_numerics; see docs/native-numerics/README.md"
+            ) from exc
 
         generator = NativeCandidateGenerator()
         candidates, values = optimize_acqf(

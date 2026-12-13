@@ -53,6 +53,8 @@ def main():
         choices=("python", "uv"),
         default="python",
     )
+    parser.add_argument("--full", action="store_true")
+    parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args()
 
     notebook = Path(args.notebook)
@@ -65,7 +67,10 @@ def main():
     url = f"http://127.0.0.1:{port}"
 
     env = os.environ.copy()
-    env["SMOKE_TEST"] = "True"
+    if args.full:
+        env.pop("SMOKE_TEST", None)
+    else:
+        env["SMOKE_TEST"] = "True"
     env["XOPT_HTTP_URL"] = url
     env["XOPT_REMOTE_URL"] = url
     # both servers refuse to start without a token
@@ -132,7 +137,7 @@ def main():
                     notebook.name,
                     "--output-dir",
                     tmp,
-                    "--ExecutePreprocessor.timeout=600",
+                    f"--ExecutePreprocessor.timeout={args.timeout}",
                 ]
 
                 print(f"Executing {notebook}", flush=True)

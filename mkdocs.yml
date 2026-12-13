@@ -19,6 +19,7 @@ nav:
         - Bayesian:
             - Gaussian Process Model Creation:
                 - Basic example: examples/gp_model_creation/model_creation.ipynb
+                - Native FP64 numerics: examples/gp_model_creation/native_numerics.ipynb
                 - Batched models: examples/gp_model_creation/batched_model.ipynb
                 - Approximate models: examples/gp_model_creation/approximate.ipynb
             - Bayesian Exploration:
