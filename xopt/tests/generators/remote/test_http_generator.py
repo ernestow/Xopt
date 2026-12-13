@@ -2229,3 +2229,24 @@ def test_concurrent_independent_xopt_sessions(mode):
         assert sessions() == {}
         assert health()["sessions"] == 0
         assert health()["status"] == "ok"
+
+
+def test_native_numerics_remote(in_process_app):
+    pytest.importorskip("torch_numerics")
+    from xopt.generators.bayesian.upper_confidence_bound import (
+        UpperConfidenceBoundGenerator,
+    )
+
+    server, wrap = in_process_app
+    wrapper = wrap(
+        UpperConfidenceBoundGenerator(
+            vocs=BO_VOCS,
+            numerical_optimizer={"name": "native_LBFGS", "n_restarts": 4},
+            gp_constructor={"name": "standard", "train_method": "native_lbfgs"},
+        )
+    )
+    wrapper.ingest([{"x": 0.1, "y": 1.0}, {"x": 0.5, "y": 0.2}, {"x": 0.9, "y": 0.7}])
+    assert len(wrapper.generate(1)) == 1
+    remote = server._sessions[wrapper._session_id].generator
+    assert remote.numerical_optimizer.name == "native_LBFGS"
+    assert remote.gp_constructor.train_method == "native_lbfgs"

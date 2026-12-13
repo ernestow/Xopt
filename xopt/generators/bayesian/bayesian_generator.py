@@ -63,7 +63,12 @@ from xopt.generators.bayesian.utils import (
     validate_turbo_controller_center,
 )
 from xopt.generators.bayesian.visualize import visualize_generator_model
-from xopt.numerical_optimizer import GridOptimizer, LBFGSOptimizer, NumericalOptimizer
+from xopt.numerical_optimizer import (
+    GridOptimizer,
+    LBFGSOptimizer,
+    NativeLBFGSOptimizer,
+    NumericalOptimizer,
+)
 from xopt.pydantic import decode_torch_module, load_torch_module
 from xopt.vocs import (
     ContextualVariable,
@@ -197,7 +202,7 @@ class BayesianGenerator(Generator, ABC):
         default=None
     )
     _compatible_numerical_optimizers: list[type[NumericalOptimizer]] = PrivateAttr(
-        default=[LBFGSOptimizer, GridOptimizer]
+        default=[LBFGSOptimizer, GridOptimizer, NativeLBFGSOptimizer]
     )
 
     @field_validator("vocs", mode="after")
@@ -296,6 +301,7 @@ class BayesianGenerator(Generator, ABC):
         optimizer_dict: dict[str, type[NumericalOptimizer]] = {
             "grid": GridOptimizer,
             "LBFGS": LBFGSOptimizer,
+            "native_LBFGS": NativeLBFGSOptimizer,
         }
         if value is None:
             value = LBFGSOptimizer()
@@ -1027,6 +1033,11 @@ class BayesianGenerator(Generator, ABC):
         discrete_values = self._get_active_discrete_variable_values()
         if not discrete_values:
             return {}
+
+        if isinstance(self.numerical_optimizer, NativeLBFGSOptimizer):
+            raise NotImplementedError(
+                "Native acquisition does not support discrete variables"
+            )
 
         discrete_indices = sorted(discrete_values)
         value_lists = [discrete_values[idx] for idx in discrete_indices]

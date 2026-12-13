@@ -27,7 +27,7 @@ from xopt.generators.bayesian.bayesian_generator import (
 from xopt.generators.bayesian.turbo import (
     OptimizeTurboController,
 )
-from xopt.numerical_optimizer import GridOptimizer, LBFGSOptimizer
+from xopt.numerical_optimizer import GridOptimizer, LBFGSOptimizer, NativeLBFGSOptimizer
 from xopt.pydantic import encode_torch_module
 from xopt.resources.test_functions.sinusoid_1d import evaluate_sinusoid, sinusoid_vocs
 from xopt.resources.testing import TEST_VOCS_BASE, TEST_VOCS_DATA
@@ -153,6 +153,7 @@ class TestBayesianGenerator(TestCase):
         assert BayesianGenerator.get_compatible_numerical_optimizers() == [
             LBFGSOptimizer,
             GridOptimizer,
+            NativeLBFGSOptimizer,
         ]
 
         # define separate class

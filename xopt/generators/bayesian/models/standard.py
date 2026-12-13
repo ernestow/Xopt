@@ -22,7 +22,7 @@ from gpytorch.kernels import Kernel
 from gpytorch.likelihoods import GaussianLikelihood, Likelihood
 from gpytorch.likelihoods.gaussian_likelihood import FixedNoiseGaussianLikelihood
 from gpytorch.priors import GammaPrior, Prior
-from pydantic import ConfigDict, Field, field_validator
+from pydantic import ConfigDict, Field, SerializeAsAny, field_validator
 from pydantic_core.core_schema import ValidationInfo
 from torch.nn import Module
 from torch.optim import Adam
@@ -135,7 +135,7 @@ class StandardModelConstructor(ModelConstructor):
         Flag to specify if cached hyperparameters should be used in model creation.
         Training will still occur unless train_model is False.
 
-    train_method : Literal["lbfgs", "adam"]
+    train_method : Literal["lbfgs", "adam", "native_lbfgs"]
         Numerical optimization algorithm to use.
 
     train_model : bool
@@ -174,14 +174,14 @@ class StandardModelConstructor(ModelConstructor):
         description="flag to specify if cached hyperparameters should be used in "
         "model creation. Training will still occur unless train_model is False.",
     )
-    train_method: Literal["lbfgs", "adam"] = Field(
+    train_method: Literal["lbfgs", "adam", "native_lbfgs"] = Field(
         "lbfgs", description="numerical optimization algorithm to use"
     )
     train_model: bool = Field(
         True,
         description="flag to specify if the model should be trained (fitted to data)",
     )
-    train_config: NumericalOptimizerConfig | None = Field(
+    train_config: SerializeAsAny[NumericalOptimizerConfig] | None = Field(
         None,
         description="configuration of the numerical optimizer - see fit_gpytorch_mll_scipy"
         " and fit_gpytorch_mll_torch",
@@ -225,22 +225,29 @@ class StandardModelConstructor(ModelConstructor):
                     )
         return train_kwargs
 
-    @field_validator("train_config")
+    @field_validator("train_config", mode="before")
     def validate_train_config(cls, v, info: ValidationInfo):
         if v is None:
             return v
-        if info.data["train_method"] == "adam":
+        if isinstance(v, dict):
+            config = (
+                AdamNumericalOptimizerConfig
+                if info.data.get("train_method") == "adam"
+                else LBFGSNumericalOptimizerConfig
+            )
+            v = config.model_validate(v)
+        if info.data.get("train_method") == "adam":
             if not isinstance(v, AdamNumericalOptimizerConfig):
                 raise ValueError(
                     "train_config must be of type AdamOptimizerConfig when method is 'adam'"
                 )
-        elif info.data["train_method"] == "lbfgs":
+        elif info.data.get("train_method") in ("lbfgs", "native_lbfgs"):
             if not isinstance(v, LBFGSNumericalOptimizerConfig):
                 raise ValueError(
                     "train_config must be of type LBFGSOptimizerConfig when method is 'lbfgs'"
                 )
         else:
-            raise ValueError("method must be either 'adam' or 'lbfgs'")
+            raise ValueError("unsupported training method")
         return v
 
     @field_validator("covar_modules", "mean_modules", mode="before")
@@ -452,6 +459,19 @@ class StandardModelConstructor(ModelConstructor):
             The trained model.
 
         """
+
+        if self.train_method == "native_lbfgs":
+            from xopt.generators.bayesian.models.native import fit_native_gp
+
+            cfg = self.train_config or LBFGSNumericalOptimizerConfig()
+            if not isinstance(cfg, LBFGSNumericalOptimizerConfig):
+                raise ValueError("Native GP fitting requires LBFGS configuration")
+            if cfg.timeout is not None or self.train_kwargs:
+                raise NotImplementedError(
+                    "Native GP fitting does not support timeout or train_kwargs"
+                )
+            fit_native_gp(mll, maxiter=cfg.maxiter, gtol=cfg.gtol, ftol=cfg.ftol)
+            return model
 
         tr_kwargs = self.train_kwargs if self.train_kwargs is not None else {}
         if "optimizer_kwargs" not in tr_kwargs:

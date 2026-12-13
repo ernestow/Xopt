@@ -218,6 +218,96 @@ class LBFGSOptimizer(NumericalOptimizer):
         return candidates
 
 
+class NativeLBFGSOptimizer(NumericalOptimizer):
+    """Opt-in native FP64 acquisition optimization for continuous q=1 boxes."""
+
+    name: str = Field("native_LBFGS", frozen=True)
+    n_restarts: PositiveInt = 20
+    max_iter: PositiveInt = 1000
+    max_time: None = None
+
+    def optimize(self, function, bounds, n_candidates=1, **kwargs):
+        if n_candidates != 1:
+            raise NotImplementedError("Native acquisition requires q=1")
+        if bounds.dtype != torch.float64 or bounds.ndim != 2 or bounds.shape[0] != 2:
+            raise ValueError("Native acquisition requires FP64 [2, d] bounds")
+        if not torch.isfinite(bounds).all() or (bounds[0] > bounds[1]).any():
+            raise ValueError("Native acquisition requires finite ordered bounds")
+        unsupported = set(kwargs) - {"batch_initial_conditions"}
+        if unsupported:
+            raise NotImplementedError(
+                f"Unsupported native acquisition options: {unsupported}"
+            )
+        starts = kwargs.get("batch_initial_conditions")
+        if starts is not None and (
+            starts.dtype != torch.float64 or starts.device != bounds.device
+        ):
+            raise ValueError("Native acquisition starts must match FP64 bounds device")
+        from torch_numerics.adapters.botorch import NativeCandidateGenerator
+
+        generator = NativeCandidateGenerator()
+        candidates, values = optimize_acqf(
+            acq_function=function,
+            bounds=bounds,
+            q=1,
+            raw_samples=self.n_restarts,
+            num_restarts=self.n_restarts,
+            options={"maxiter": self.max_iter},
+            batch_initial_conditions=starts,
+            gen_candidates=generator,
+            retry_on_optimization_warning=False,
+            return_best_only=False,
+        )
+        if (
+            candidates.dtype != torch.float64
+            or candidates.device != bounds.device
+            or values is None
+            or values.dtype != torch.float64
+            or values.device != bounds.device
+        ):
+            raise RuntimeError("Native acquisition returned unexpected dtype or device")
+
+        success = torch.tensor(
+            [flag for batch in generator.diagnostics for flag in batch["success"]],
+            dtype=torch.bool,
+            device=bounds.device,
+        )
+
+        if (
+            candidates.ndim != 3
+            or candidates.shape[1:] != (1, bounds.shape[1])
+            or values.shape != (candidates.shape[0],)
+            or success.shape != values.shape
+        ):
+            raise RuntimeError(
+                "Native acquisition restart diagnostics do not match candidates"
+            )
+
+        finite = torch.isfinite(candidates).all(dim=(-1, -2)) & torch.isfinite(values)
+        feasible = ((candidates >= bounds[0]) & (candidates <= bounds[1])).all(
+            dim=(-1, -2)
+        )
+
+        valid = success & finite & feasible
+
+        if not valid.any():
+            raise RuntimeError(
+                f"No valid native acquisition restart: {generator.diagnostics}"
+            )
+
+        if not valid.all():
+            logger.warning(
+                "Rejected %d of %d native acquisition restarts: %s",
+                int((~valid).sum().item()),
+                valid.numel(),
+                generator.diagnostics,
+            )
+
+        scores = values.masked_fill(~valid, -torch.inf)
+        best = scores.argmax()
+        return candidates[best]
+
+
 class GridOptimizer(NumericalOptimizer):
     """
     Numerical optimizer that uses a brute-force grid search to find the optimum.
