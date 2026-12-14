@@ -44,7 +44,22 @@ def make_mll():
 
 def test_missing_native_dependency(monkeypatch):
     mll = make_mll()
-    monkeypatch.setitem(sys.modules, "torch_numerics", None)
+    # Simulate an unavailable package even when earlier tests
+    # have already imported its adapter submodules.
+    modules = {
+        name
+        for name in sys.modules
+        if name == "torch_numerics" or name.startswith("torch_numerics.")
+    }
+    modules.update(
+        {
+            "torch_numerics",
+            "torch_numerics.adapters",
+            "torch_numerics.adapters.botorch",
+        }
+    )
+    for name in sorted(modules):
+        monkeypatch.setitem(sys.modules, name, None)
     with pytest.raises(ImportError, match="requires torch_numerics"):
         fit_native_gp(mll)
     with pytest.raises(ImportError, match="requires torch_numerics"):
