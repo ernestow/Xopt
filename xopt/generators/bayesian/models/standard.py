@@ -20,7 +20,6 @@ from gpytorch import ExactMarginalLogLikelihood
 from gpytorch.constraints import GreaterThan
 from gpytorch.kernels import Kernel
 from gpytorch.likelihoods import GaussianLikelihood, Likelihood
-from gpytorch.likelihoods.gaussian_likelihood import FixedNoiseGaussianLikelihood
 from gpytorch.priors import GammaPrior, Prior
 from pydantic import ConfigDict, Field, SerializeAsAny, field_validator
 from pydantic_core.core_schema import ValidationInfo
@@ -227,8 +226,13 @@ class StandardModelConstructor(ModelConstructor):
 
     @field_validator("train_method")
     def validate_native_scope(cls, value):
-        if value == "native_lbfgs" and cls is not StandardModelConstructor:
-            raise ValueError("native_lbfgs supports only StandardModelConstructor")
+        if value == "native_lbfgs" and cls not in (
+            StandardModelConstructor,
+            BatchedModelConstructor,
+        ):
+            raise ValueError(
+                "native_lbfgs supports only StandardModelConstructor or BatchedModelConstructor"
+            )
         return value
 
     @field_validator("train_config", mode="before")
@@ -782,9 +786,9 @@ class BatchedModelConstructor(StandardModelConstructor):
         if train_Yvar is None:
             likelihood = self.get_likelihood(batch_shape=_aug_batch_shape)
         else:
-            likelihood = FixedNoiseGaussianLikelihood(
-                noise=train_Yvar, batch_shape=_aug_batch_shape
-            )
+            # Let SingleTaskGP transform and unroll the observation variances
+            # before constructing its fixed-noise likelihood.
+            likelihood = None
         full_model = SingleTaskGP(
             train_X, train_Y, train_Yvar=train_Yvar, likelihood=likelihood, **kwargs
         )

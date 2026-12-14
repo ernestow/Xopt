@@ -6,9 +6,8 @@ from gest_api.vocs import VOCS
 import pytest
 
 
-pytestmark = pytest.mark.xfail(
-    reason="APOSMM is temporarily xfailed until libensemble is updated",
-    strict=False,
+pytestmark = pytest.mark.filterwarnings(
+    "error:.*multi-threaded.*fork.*:DeprecationWarning"
 )
 
 
@@ -59,8 +58,18 @@ def mapping():  # pragma: no cover
 
 
 @pytest.fixture
-def aposmm_cls():  # pragma: no cover
+def aposmm_cls(monkeypatch):  # pragma: no cover
+    from multiprocessing import get_context
+
     from libensemble.gen_classes.aposmm import APOSMM
+    from libensemble.gen_funcs import aposmm_localopt_support
+
+    # libEnsemble 1.6.1 creates these primitives from module globals.
+    # Keep all primitives in the same spawn context; never change the
+    # global multiprocessing start method for the rest of the suite.
+    context = get_context("spawn")
+    for name in ("Process", "Queue", "Event"):
+        monkeypatch.setattr(aposmm_localopt_support, name, getattr(context, name))
 
     return APOSMM
 

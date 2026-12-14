@@ -1,5 +1,8 @@
 # Native FP64 numerical optimization
 
+See [independent acceptance scope and tolerance rationale](FINAL_ACCEPTANCE_SCOPE.md)
+for the final qualification boundaries and known test-suite risk.
+
 Xopt optionally uses the separately installed `torch_numerics` library for
 Gaussian process fitting and continuous acquisition optimization. SciPy and
 Adam remain the defaults. Native execution never silently falls back to SciPy.
@@ -37,9 +40,11 @@ the generator constructor. See the native numerics notebook for an example.
 
 ## Supported scope and behavior
 
-Native fitting is restricted to StandardModelConstructor. Approximate,
-time-dependent and batched constructors are not qualified. The lower-level
-fitting hook supports independent GP batches and joint shared parameters.
+Native fitting accepts StandardModelConstructor and BatchedModelConstructor.
+Approximate and time-dependent constructors remain unsupported. The expanded
+constructor scope requires the follow-up CPU/CUDA qualification described in
+FINAL_ACCEPTANCE_SCOPE.md. The hook routes independent and shared parameters
+to batched and joint solvers respectively.
 Native acquisition supports finite continuous boxes and q=1 only. Discrete
 variables, explicit solver constraints, timeouts and additional training kwargs
 are unsupported. Fixed features and outcome constraints are handled by Xopt's

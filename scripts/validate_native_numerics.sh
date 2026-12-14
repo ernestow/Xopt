@@ -50,6 +50,10 @@ timeout --signal=TERM --kill-after=30s 1800 python -m pytest -o addopts='' -ra \
     xopt/tests/generators/bayesian/test_native_numerics.py \
     xopt/tests/generators/bayesian/test_native_scientific.py \
     xopt/tests/generators/bayesian/test_native_closeout.py \
+    xopt/tests/generators/bayesian/test_native_final_guards.py \
+    xopt/tests/generators/bayesian/test_native_constructor_acceptance.py \
+    xopt/tests/generators/external/test_aposmm.py \
+    xopt/tests/generators/remote/test_http_generator.py::test_native_cuda_http_server \
     xopt/tests/generators/remote/test_http_generator.py::test_train_config_http_roundtrip \
     xopt/tests/generators/remote/test_http_generator.py::test_native_numerics_remote \
     --junitxml="$EVIDENCE/targeted.xml" | tee "$EVIDENCE/targeted.log"

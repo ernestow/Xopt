@@ -85,7 +85,7 @@ def _remove_subprocess_log(log_path):
 
 
 @contextmanager
-def _uvicorn_subprocess(*, auth_token=None):
+def _uvicorn_subprocess(*, auth_token=None, native_probe=None):
     """Start an isolated Python interpreter and reliably stop it afterward.
 
     This tests the same process boundary as running Uvicorn in another terminal.
@@ -111,6 +111,36 @@ def _uvicorn_subprocess(*, auth_token=None):
         "--log-level",
         "warning",
     ]
+    if native_probe is not None:
+        # Instrument the actual server interpreter, not the client mirror.
+        probe = """
+import sys
+import torch
+import torch_numerics
+import uvicorn
+from torch_numerics.adapters.botorch import NativeCandidateGenerator
+from pathlib import Path
+from functools import wraps
+path = Path(sys.argv[1])
+assert torch.cuda.is_available()
+def record(name, tensor):
+    assert tensor.dtype == torch.float64 and tensor.is_cuda
+    with path.open('a') as f:
+        f.write(name + '\\n')
+original = torch_numerics.minimize_lbfgsb
+def solve(objective, x0, *args, **kwargs):
+    record('solver', x0)
+    return original(objective, x0, *args, **kwargs)
+torch_numerics.minimize_lbfgsb = solve
+original_candidate = NativeCandidateGenerator.__call__
+@wraps(original_candidate)
+def candidate(self, initial_conditions, *args, **kwargs):
+    record('acquisition', initial_conditions)
+    return original_candidate(self, initial_conditions, *args, **kwargs)
+NativeCandidateGenerator.__call__ = candidate
+uvicorn.run('xopt.generators.remote.server:app', host='127.0.0.1', port=int(sys.argv[2]), log_level='warning')
+"""
+        command = [sys.executable, "-c", probe, str(native_probe), str(port)]
     # Use a unique, platform-independent diagnostic log.
     # File redirection also prevents unread subprocess pipes
     # from blocking the server.
@@ -2283,3 +2313,42 @@ def test_train_config_http_roundtrip(in_process_app, method, as_dict):
     remote = server._sessions[session].generator
     assert remote.gp_constructor.train_method == method
     assert remote.gp_constructor.train_config.model_dump() == config.model_dump()
+
+
+def test_native_cuda_http_server(tmp_path):
+    pytest.importorskip("torch_numerics")
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    from xopt.generators.bayesian.upper_confidence_bound import (
+        UpperConfidenceBoundGenerator,
+    )
+
+    probe = tmp_path / "native-cuda-server.txt"
+    with _uvicorn_subprocess(auth_token=SERVER_TOKEN, native_probe=probe) as url:
+        wrapper = HTTPGenerator(
+            base_url=url,
+            api_key=SERVER_TOKEN,
+            generator=UpperConfidenceBoundGenerator(
+                vocs=BO_VOCS,
+                use_cuda=True,
+                numerical_optimizer={"name": "native_LBFGS", "n_restarts": 4},
+                gp_constructor={"name": "standard", "train_method": "native_lbfgs"},
+            ),
+        )
+        try:
+            wrapper.ingest(
+                [{"x": 0.1, "y": 1.0}, {"x": 0.5, "y": 0.2}, {"x": 0.9, "y": 0.7}]
+            )
+            points = wrapper.generate(1)
+            assert len(points) == 1 and 0 <= points[0]["x"] <= 1
+            wrapper.pull(include_model=True)
+            assert wrapper.generator.use_cuda
+            assert wrapper.generator.numerical_optimizer.name == "native_LBFGS"
+            assert wrapper.generator.gp_constructor.train_method == "native_lbfgs"
+            assert wrapper.generator.model is not None
+            assert all(
+                p.dtype == torch.float64 for p in wrapper.generator.model.parameters()
+            )
+        finally:
+            wrapper.finalize()
+        assert {"solver", "acquisition"} <= set(probe.read_text().splitlines())

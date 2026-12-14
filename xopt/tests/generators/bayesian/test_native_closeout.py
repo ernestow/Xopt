@@ -16,7 +16,6 @@ from gpytorch import ExactMarginalLogLikelihood
 from xopt.generators.bayesian.models.approximate import ApproximateModelConstructor
 from xopt.generators.bayesian.models.native import fit_native_gp
 from xopt.generators.bayesian.models.standard import (
-    BatchedModelConstructor,
     StandardModelConstructor,
 )
 from xopt.generators.bayesian.models.time_dependent import TimeDependentModelConstructor
@@ -28,7 +27,6 @@ from xopt.numerical_optimizer import LBFGSOptimizer, NativeLBFGSOptimizer
     [
         ApproximateModelConstructor,
         TimeDependentModelConstructor,
-        BatchedModelConstructor,
     ],
 )
 def test_unqualified_constructor(constructor):
@@ -212,6 +210,10 @@ def test_cpu_cuda_acquisition_agreement():
     scores = []
     for device in ("cpu", "cuda"):
         acq = UpperConfidenceBound(deepcopy(model).to(device), beta=0.2)
+        for name, tensor in acq.named_buffers():
+            if tensor.device.type != device:
+                print("Acquisition buffer before migration:", name, tensor.device)
+        acq = acq.to(device=device, dtype=torch.float64)
         bounds = torch.tensor(
             [[0.0, 0.0], [1.0, 1.0]], dtype=torch.float64, device=device
         )

@@ -256,6 +256,15 @@ class NativeLBFGSOptimizer(NumericalOptimizer):
                 "native_LBFGS requires torch_numerics; see docs/native-numerics/README.md"
             ) from exc
 
+        if isinstance(function, torch.nn.Module):
+            for tensor in (*function.parameters(), *function.buffers()):
+                if tensor.device != bounds.device:
+                    raise ValueError(
+                        "Native acquisition module must match bounds device"
+                    )
+                if tensor.is_floating_point() and tensor.dtype != torch.float64:
+                    raise ValueError("Native acquisition module requires FP64")
+
         generator = NativeCandidateGenerator()
         candidates, values = optimize_acqf(
             acq_function=function,
