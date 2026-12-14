@@ -1,0 +1,23 @@
+name: CI Infrastructure Check
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ci-infrastructure.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  infrastructure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Verify runner
+        run: |
+          echo "GitHub Actions runner is operational"
+          uname -a
+          python3 --version
+          nproc
