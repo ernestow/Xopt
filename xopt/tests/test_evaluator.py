@@ -1,3 +1,4 @@
+from multiprocessing import get_context
 import pytest
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
@@ -36,7 +37,9 @@ class TestEvaluator:
 
         # test in parallel
         evaluator = Evaluator(
-            function=self.f, executor=ProcessPoolExecutor(), max_workers=2
+            function=self.f,
+            executor=ProcessPoolExecutor(mp_context=get_context("spawn")),
+            max_workers=2,
         )
         candidates = pd.DataFrame(np.random.rand(10, 2), columns=["x1", "x2"])
         results = evaluator.evaluate_data(candidates)
@@ -136,7 +139,9 @@ class TestEvaluator:
         in10 = random_inputs(vocs, 10)
 
         # Create Executor insance
-        executor = ProcessPoolExecutor(max_workers=MAX_WORKERS)
+        executor = ProcessPoolExecutor(
+            max_workers=MAX_WORKERS, mp_context=get_context("spawn")
+        )
         ev = Evaluator(function=self.f, executor=executor, max_workers=MAX_WORKERS)
         ev.evaluate_data(in10)
 

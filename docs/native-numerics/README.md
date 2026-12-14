@@ -1,9 +1,22 @@
-# Phase 7 — Native numerical integration
+# Native FP64 numerical optimization
 
-Initial local functional qualification completed on December 13, 2026.
-Review remediation is in progress; historical results below do not qualify the revised code. Requires the separately installed
-Phase 6 torch-numerics 0.1.0 package and its qualified Python/PyTorch environment.
-The existing SciPy and Adam defaults are unchanged. No new mandatory dependency.
+Xopt optionally uses the separately installed `torch_numerics` library for
+Gaussian process fitting and continuous acquisition optimization. SciPy and
+Adam remain the defaults. Native execution never silently falls back to SciPy.
+
+## Installation
+
+Use Python 3.12 and the qualified PyTorch/BoTorch/GPyTorch environment
+(2.14.1 / 0.18.1 / 1.15.2). Obtain authorized access to the numerical library,
+check out the frozen revision `0de8311a44347d660c359ad95742f82c96551a52`
+in a detached worktree, and install it with `python -m pip install --no-deps
+--no-build-isolation -e /path/to/frozen-worktree` (one command). Install Xopt
+editable in the same environment. Verify both resolved import paths and clean
+Git revisions; editable package version strings alone do not establish provenance.
+The public examples skip when the optional library is absent; set
+`REQUIRE_NATIVE_NUMERICS=1` for mandatory integration qualification.
+
+## Configuration
 
 ```yaml
 numerical_optimizer:
@@ -18,110 +31,56 @@ gp_constructor:
     ftol: 2.2e-9
 ```
 
-Set `use_cuda: true` on the Bayesian generator for CUDA; verify the actual
-model and candidate device. The native acquisition path uses BoTorch initial
-conditions and the Phase 6 candidate generator; only q=1 finite continuous
-boxes are supported. Fixed features require qualification; discrete search, explicit solver constraints and timeouts are rejected.
-Unsuccessful native acquisition restarts are excluded from candidate
-selection and reported in diagnostics. Xopt selects the highest-scoring
-successful, finite, box-feasible FP64 candidate on the requested device.
-If no valid restart remains, Xopt raises an explicit error. No SciPy
-fallback is performed.
+Set `use_cuda: true` on the Bayesian generator to request CUDA. Verify actual
+FP64 model and candidate placement. In Python, pass the same dictionaries to
+the generator constructor. See the native numerics notebook for an example.
 
-Native GP fitting uses the BoTorch optimizer hook, preserving its retry and
-warning orchestration. Independent batched fitting remains pending review remediation.
-It uses BoTorch's negative marginal likelihood closure and raw
-parameter bounds, flattens the joint trainable parameter vector (including
-shared parameters), and supplies its exact first derivative to the native
-solver. It restores model state on failure and does not retry using SciPy.
-Timeouts and additional train_kwargs are unsupported. FP64 is mandatory.
-Batched, fixed-feature, outcome-constrained and remote execution require
-qualification; this patch does not claim production readiness.
+## Supported scope and behavior
 
-## Reproduce
+Native fitting is restricted to StandardModelConstructor. Approximate,
+time-dependent and batched constructors are not qualified. The lower-level
+fitting hook supports independent GP batches and joint shared parameters.
+Native acquisition supports finite continuous boxes and q=1 only. Discrete
+variables, explicit solver constraints, timeouts and additional training kwargs
+are unsupported. Fixed features and outcome constraints are handled by Xopt's
+acquisition wrappers; this does not guarantee physical constraint satisfaction.
 
-Use the isolated Xopt integration environment with the pinned numerical library.
-Run `bash scripts/validate_native_numerics.sh` from the Xopt worktree. It runs targeted
-CPU/CUDA and remote tests, the complete regression suite, all tracked notebooks
-with smoke reductions disabled, and pre-commit. Evidence is outside the repo.
-The HTTP notebook runner is copied into the evidence directory and modified
-only there to disable smoke mode. No benchmarking, commits or pushes.
-The original baseline smoke suite was 49/50, with the remaining full-workload
-instrumented diagnostic passing in 979 seconds. Full baseline and coexistence
-qualification were deferred into the integrated validation by user decision.
+BoTorch owns retries and prior resampling. SUCCESS and STOPPED retain finite,
+feasible fitting iterates; FAILURE restores parameters and emits an
+OptimizationWarning. A failed independent batch member rejects the whole
+attempt. Native acquisition selects only successful finite feasible restarts;
+this deliberately differs from SciPy's best-candidate policy. Solver status is
+not an accuracy certificate. Native maxls=100 (SciPy default 20), history_size=10
+(SciPy maxcor=10); gtol and ftol have corresponding definitions.
 
+## Compatibility and qualification
 
-## Local qualification results
-
-- Xopt baseline: 3f3dc0954fc9a9906f2ea9cf196eefd9d7817072.
-- Numerical library: 0de8311a44347d660c359ad95742f82c96551a52.
-- torch-numerics: 0.1.0.
-- Python: 3.12.15.
-- PyTorch: 2.14.1+cu130.
-- Native integration tests: 19 passed.
-- Full regression: 912 collected, 888 passed, 2 skipped,
-  18 expected failures, 4 unexpected passes.
-- Regression failures and errors: zero.
-- Line coverage: 95.02%.
-- Branch coverage: 86.19%.
-- Native notebook: CPU and CUDA FP64 model and candidate checks passed.
-- Final pre-commit: passed.
-
-All 50 pre-existing notebooks passed in full-workload mode before
-the final multistart acceptance correction. The new native notebook,
-targeted tests, full regression and lint passed after that correction.
-
-Evidence run identifiers:
-
-- native-validation-20261212-200818
-- native-final-20261213-061503
-
-These results establish local functional qualification, not production
-readiness or controlled performance superiority. Fork CI, BAX integration,
-integrated scientific validation and remote deployment remain pending.
-
-The Phase 6 numerical library was not modified during this integration.
-
-## Optional dependency and CI
-
-Install the authorized numerical checkout at the frozen library revision
-`0de8311a44347d660c359ad95742f82c96551a52` using
-`python -m pip install --no-deps --no-build-isolation -e <numerical-checkout> --config-settings editable_mode=strict`.
-Verify provenance separately; the package version alone is insufficient.
-The public notebook skips when the optional dependency is absent. Private
-qualification must set `REQUIRE_NATIVE_NUMERICS=1` so absence is an error.
-Independent GP batches use per-row native optimization; shared parameters
-retain joint fitting. Qualification of these paths is pending.
-
-### Fitting and configuration compatibility
-
-Finite feasible SUCCESS and STOPPED results retain the final iterate. FAILURE
-(including invalid numerical results) restores parameters and emits
-OptimizationWarning. Independent batches aggregate failures conservatively:
-any failed member rejects the entire attempt. BoTorch owns retry orchestration.
 The train_config serialization repair preserves subclass fields for Adam and
-both L-BFGS-B methods. Older servers with the base-only schema may reject these
-payloads; use matching integration revisions on client and server. No released
-minimum compatible version has been established. Extract the serialization fix
-into a separate upstream change before submission.
+L-BFGS configurations. Older clients or servers may reject these payloads.
+Use matching integration revisions; mixed-version interoperability is not
+qualified. The repair is intended for separate upstream review.
 
-### Final qualification and CI
+Run `bash scripts/validate_native_numerics.sh` from a clean committed checkout
+with the frozen library installed and CUDA available. It records provenance,
+executes targeted and regression tests, CPU-only client tests, all notebooks
+and lint. Internal qualification history is maintained separately by the
+numerical project. No performance superiority or production readiness is claimed.
 
-The scientific acceptance suite compares independent batched GP losses with
-separate native fits and a SciPy reference from the same starting state. The
-absolute NLL tolerances (0.0002 native, 0.002 SciPy) are proposed correctness
-criteria, not performance claims. Shared trainable parameters require joint
-optimization. The constrained fixed-feature generator test verifies candidate
-bounds and actual FP64 model/candidate placement; it does not guarantee that a
-physical outcome constraint will be satisfied at an unevaluated candidate.
+For CPU-only qualification, use `bash scripts/validate_native_numerics.sh --cpu-only`.
+CUDA-specific cases are skipped in that mode; it is not a substitute for CUDA qualification.
+The independent-batch routing checks parameter shapes and declared owner batch shapes;
+custom modules without batch metadata require particular care. Scientific acceptance
+uses fixed starts, one-sided objective comparisons against SciPy, and explicit CPU/CUDA
+agreement checks. These are fixture-specific correctness checks, not general error bounds.
 
-Run `bash scripts/validate_native_numerics.sh` from a clean committed integration
-checkout with the pinned editable numerical library and CUDA environment active.
-The evidence directory records the source revision, CPU/CUDA provenance, package
-versions, regression results, notebook status and lint. A private numerical
-repository workflow must run native CPU acceptance with the exact public Xopt
-commit. The public fork must not receive private numerical source or credentials.
-GPU acceptance is performed locally. Mixed-version HTTP interoperability is not
-qualified; use matching client and server revisions. The train-config
-serialization correction affects existing Adam and L-BFGS configurations and
-should be reviewed separately before upstream submission.
+### Shared parameters and result validation
+
+A parameter's leading dimension is not sufficient to establish independent GP
+outputs. Native fitting requires a matching declared owner batch shape (or the
+standard homoskedastic noise module with matching parameter dimensions); unknown
+owners use joint optimization. Shared linear-mean weights are a regression case.
+Batched objective values must be FP64 tensors on the solver device with one value
+per row. Invalid results trigger whole-batch rollback. The shared-parameter
+reference test compares joint SciPy and native fits from the same initial state,
+records retry counts, and checks one-sided NLL agreement at 1e-6. Retry trajectories
+may differ; successful termination alone is not a scientific accuracy certificate.

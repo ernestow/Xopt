@@ -1,3 +1,4 @@
+from multiprocessing import get_context
 import os
 import pandas as pd
 import pytest
@@ -30,7 +31,9 @@ class TestAsynchXopt:
         # now use a threadpool evaluator with different number of max workers
         for mw in [2]:
             evaluator = Evaluator(
-                function=xtest_callable, executor=ProcessPoolExecutor(), max_workers=mw
+                function=xtest_callable,
+                executor=ProcessPoolExecutor(mp_context=get_context("spawn")),
+                max_workers=mw,
             )
             X2 = AsynchronousXopt(
                 generator=generator,
@@ -94,7 +97,9 @@ class TestAsynchXopt:
     def test_unique_indices(self):
         """Test that AsynchronousXopt maintains unique indices under concurrent access"""
         evaluator = Evaluator(
-            function=xtest_callable, executor=ProcessPoolExecutor(), max_workers=4
+            function=xtest_callable,
+            executor=ProcessPoolExecutor(mp_context=get_context("spawn")),
+            max_workers=4,
         )
         generator = RandomGenerator(vocs=deepcopy(TEST_VOCS_BASE))
         X = AsynchronousXopt(
@@ -258,7 +263,9 @@ class TestAsynchXopt:
     def test_step_with_no_futures(self):
         """Test step when there are no unfinished futures"""
         evaluator = Evaluator(
-            function=xtest_callable, executor=ProcessPoolExecutor(), max_workers=2
+            function=xtest_callable,
+            executor=ProcessPoolExecutor(mp_context=get_context("spawn")),
+            max_workers=2,
         )
         generator = RandomGenerator(vocs=deepcopy(TEST_VOCS_BASE))
         X = AsynchronousXopt(
@@ -323,7 +330,9 @@ class TestAsynchXopt:
         """Run the async test multiple times to check for stochastic errors"""
         for run in range(5):  # Run 5 times to catch intermittent issues
             evaluator = Evaluator(
-                function=xtest_callable, executor=ProcessPoolExecutor(), max_workers=2
+                function=xtest_callable,
+                executor=ProcessPoolExecutor(mp_context=get_context("spawn")),
+                max_workers=2,
             )
             generator = RandomGenerator(vocs=deepcopy(TEST_VOCS_BASE))
             X = AsynchronousXopt(
@@ -405,7 +414,9 @@ class TestAsynchXopt:
             raise ValueError("Test exception")
 
         evaluator = Evaluator(
-            function=failing_function, executor=ProcessPoolExecutor(), max_workers=2
+            function=failing_function,
+            executor=ProcessPoolExecutor(mp_context=get_context("spawn")),
+            max_workers=2,
         )
         generator = RandomGenerator(vocs=deepcopy(TEST_VOCS_BASE))
         X = AsynchronousXopt(

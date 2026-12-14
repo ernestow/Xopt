@@ -1,7 +1,6 @@
 name: Tests
 
 on:
-  workflow_dispatch:
   pull_request:
   push:
   release:
@@ -18,7 +17,7 @@ jobs:
       actions: write
     runs-on: 'ubuntu-latest'
     steps:
-      - uses: 'MercuryTechnologies/delete-cancelled-runs@f5c9d322d9c7afbd41f779199818c1ffe381d34b' # 1.0.0
+      - uses: 'MercuryTechnologies/delete-cancelled-runs@1.0.0'
         with:
           workflow-file: 'tests.yml'
           max-deletions: 3
@@ -44,12 +43,12 @@ jobs:
 
     name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 1
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@ae62891fec2bb8e7d6c99fc78c9fec3a63790f8d # v10.0.0
+        uses: astral-sh/setup-uv@v10.0.0
         with:
           enable-cache: true
           cache-dependency-glob: "**/pyproject.toml"
@@ -58,7 +57,7 @@ jobs:
         run: uv python install ${{ matrix.python-version }}
 
       - name: Set up MPI
-        uses: mpi4py/setup-mpi@3417e34f1394a16723d7913c236642c24e95fd5a # v1.4.4
+        uses: mpi4py/setup-mpi@v1.4.4
         with:
           mpi: ${{ matrix.mpi }}
 
@@ -103,7 +102,7 @@ jobs:
           uv run coverage xml -o coverage.xml
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
+        uses: codecov/codecov-action@v7.0.0
         with:
           use_oidc: true
           files: coverage.xml

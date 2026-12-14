@@ -222,9 +222,9 @@ class NativeLBFGSOptimizer(NumericalOptimizer):
     """Opt-in native FP64 acquisition optimization for continuous q=1 boxes."""
 
     name: str = Field("native_LBFGS", frozen=True)
-    n_restarts: PositiveInt = 20
-    max_iter: PositiveInt = 1000
-    max_time: None = None
+    n_restarts: PositiveInt = Field(20, description="Number of acquisition restarts")
+    max_iter: PositiveInt = Field(1000, description="Maximum iterations per restart")
+    max_time: None = Field(None, description="Timeouts are not supported")
 
     def optimize(self, function, bounds, n_candidates=1, **kwargs):
         if n_candidates != 1:
@@ -246,7 +246,11 @@ class NativeLBFGSOptimizer(NumericalOptimizer):
         try:
             from torch_numerics.adapters.botorch import NativeCandidateGenerator
         except ModuleNotFoundError as exc:
-            if exc.name != "torch_numerics":
+            if exc.name not in {
+                "torch_numerics",
+                "torch_numerics.adapters",
+                "torch_numerics.adapters.botorch",
+            }:
                 raise
             raise ImportError(
                 "native_LBFGS requires torch_numerics; see docs/native-numerics/README.md"

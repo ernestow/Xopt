@@ -361,6 +361,11 @@ class BayesianGenerator(Generator, ABC):
 
     @model_validator(mode="after")
     def validate_model_after(self) -> "BayesianGenerator":
+        if isinstance(
+            self.numerical_optimizer, NativeLBFGSOptimizer
+        ) and has_discrete_variables(self.vocs):
+            raise ValueError("Native acquisition does not support discrete variables")
+
         # validate turbo controller center if it exists
         validate_turbo_controller_center(self)
 

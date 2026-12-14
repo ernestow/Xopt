@@ -225,6 +225,12 @@ class StandardModelConstructor(ModelConstructor):
                     )
         return train_kwargs
 
+    @field_validator("train_method")
+    def validate_native_scope(cls, value):
+        if value == "native_lbfgs" and cls is not StandardModelConstructor:
+            raise ValueError("native_lbfgs supports only StandardModelConstructor")
+        return value
+
     @field_validator("train_config", mode="before")
     def validate_train_config(cls, v, info: ValidationInfo):
         if v is None:

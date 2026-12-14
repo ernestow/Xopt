@@ -10,6 +10,7 @@ from botorch.exceptions import OptimizationWarning
 from botorch.optim.core import OptimizationResult, OptimizationStatus
 
 import torch
+from gpytorch.likelihoods.noise_models import HomoskedasticNoise
 from botorch.optim.closures import get_loss_closure, get_loss_closure_with_grads
 from botorch.optim.utils import get_parameters_and_bounds
 
@@ -56,11 +57,25 @@ def fit_native_gp(
     ):
         raise ValueError("Native GP model requires FP64 on one device")
     batch_shape = getattr(mll.model, "_aug_batch_shape", torch.Size())
+    # A matching leading dimension alone does not establish independence.
+    # Check the declared batch shape of each owning module when available.
+    owners = {
+        id(p): module
+        for module in mll.modules()
+        for p in module.parameters(recurse=False)
+    }
     independent = (
         closure is None
         and closure_kwargs is None
         and batch_shape.numel() > 1
         and all(p.shape[: len(batch_shape)] == batch_shape for p in tensors)
+        and all(
+            (
+                getattr(owners.get(id(p)), "batch_shape", None) == batch_shape
+                or type(owners.get(id(p))) is HomoskedasticNoise
+            )
+            for p in tensors
+        )
     )
     sizes = [p.numel() for p in tensors]
     x0 = torch.cat([p.detach().reshape(-1) for p in tensors])
@@ -126,6 +141,13 @@ def fit_native_gp(
                 if loss.dtype != torch.float64 or loss.device != device:
                     raise ValueError("Native GP loss must be FP64 on the solver device")
                 grads = torch.autograd.grad(loss.sum(), tensors, allow_unused=True)
+                if any(
+                    g is not None and (g.dtype != torch.float64 or g.device != device)
+                    for g in grads
+                ):
+                    raise ValueError(
+                        "Native GP gradients must be FP64 on the solver device"
+                    )
                 gradient = pack(
                     [
                         torch.zeros_like(p) if g is None else g.detach()
@@ -151,8 +173,14 @@ def fit_native_gp(
                 else OptimizationStatus.SUCCESS
             )
             message = f"Native GP batch statuses: {codes}"
-            if not valid_result(
-                result.x, result.fun, result.grad, pack(lower), pack(upper)
+            if (
+                not isinstance(result.fun, torch.Tensor)
+                or result.fun.shape != (batch_size,)
+                or result.fun.dtype != torch.float64
+                or result.fun.device != device
+                or not valid_result(
+                    result.x, result.fun, result.grad, pack(lower), pack(upper)
+                )
             ):
                 status = OptimizationStatus.FAILURE
                 message += "; invalid numerical result"
@@ -164,7 +192,9 @@ def fit_native_gp(
             mll.zero_grad(set_to_none=True)
             return OptimizationResult(
                 step=int(result.nit.max()),
-                fval=float(result.fun.sum()),
+                fval=float(result.fun.sum())
+                if status != OptimizationStatus.FAILURE
+                else float("inf"),
                 status=status,
                 runtime=monotonic() - started,
                 message=message,

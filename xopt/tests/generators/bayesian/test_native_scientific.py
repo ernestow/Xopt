@@ -36,7 +36,17 @@ def loss(mll):
         return get_loss_closure(mll)().detach()
 
 
-def test_independent_gp_reference(device):
+def test_independent_gp_reference(device, monkeypatch):
+    import torch_numerics
+
+    original = torch_numerics.minimize_batched
+    calls = []
+
+    def record(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(torch_numerics, "minimize_batched", record)
     x = torch.linspace(0, 1, 12, dtype=torch.float64, device=device).unsqueeze(-1)
     y = torch.cat([torch.sin(4 * x), torch.cos(3 * x)], dim=-1)
     batch = make_mll(x, y)
@@ -63,6 +73,7 @@ def test_independent_gp_reference(device):
     reference = [deepcopy(m) for m in separate]
     opts = {"maxiter": 1000, "gtol": 1e-7, "ftol": 1e-12}
     result = fit_native_gp(batch, options=opts)
+    assert calls, "Independent GP must use the batched solver"
     assert result.status in (OptimizationStatus.SUCCESS, OptimizationStatus.STOPPED)
     for m in separate:
         assert fit_native_gp(m, options=opts).status in (
@@ -77,8 +88,8 @@ def test_independent_gp_reference(device):
     actual = loss(batch)
     expected = torch.stack([loss(m).reshape(()) for m in separate])
     scipy = torch.stack([loss(m).reshape(()) for m in reference])
-    torch.testing.assert_close(actual, expected, atol=2e-4, rtol=0)
-    torch.testing.assert_close(actual, scipy, atol=2e-3, rtol=0)
+    torch.testing.assert_close(actual, expected, atol=1e-7, rtol=0)
+    assert torch.all(actual <= scipy + 1e-6)
 
 
 def test_shared_parameter_joint_fit(device, monkeypatch):
@@ -89,6 +100,7 @@ def test_shared_parameter_joint_fit(device, monkeypatch):
     mll = make_mll(x, y, mean_module=ConstantMean().to(x))
     assert mll.model.mean_module.raw_constant.ndim == 0
     before = loss(mll).sum()
+    reference = deepcopy(mll)
 
     def forbidden(*args, **kwargs):
         raise AssertionError("Shared parameter must use joint solver")
@@ -122,6 +134,33 @@ def test_shared_parameter_joint_fit(device, monkeypatch):
     after = loss(mll).sum()
     assert torch.isfinite(after)
     assert after <= before + 1e-8
+    torch.manual_seed(123)
+    scipy_attempts = []
+
+    def scipy_optimizer(mll, **kwargs):
+        from botorch.optim.closures import get_loss_closure_with_grads
+        from botorch.optim.utils import get_parameters
+
+        parameters = get_parameters(mll, requires_grad=True)
+        kwargs["closure"] = get_loss_closure_with_grads(mll, parameters=parameters)
+        result = fit_gpytorch_mll_scipy(mll, **kwargs)
+        scipy_attempts.append(result)
+        return result
+
+    fit_gpytorch_mll(
+        reference,
+        optimizer=scipy_optimizer,
+        optimizer_kwargs={"options": {"maxiter": 1000}},
+    )
+    reference.train()
+    expected = loss(reference).sum()
+    print(
+        f"shared GP {device}: native={after.item():.12g}, scipy={expected.item():.12g}, "
+        f"attempts={len(attempts)}/{len(scipy_attempts)}"
+    )
+    assert scipy_attempts
+    assert torch.isfinite(expected)
+    assert after <= expected + 1e-6
 
     assert all(
         p.dtype == torch.float64 and p.device.type == device for p in mll.parameters()
@@ -157,3 +196,30 @@ def test_generator_fixed_feature_and_constraint(device, monkeypatch):
     assert verified
     assert candidate["x2"] == 5.0
     assert 0 <= candidate["x1"] <= 1
+
+
+def test_ambiguous_shared_parameter_shape(device, monkeypatch):
+    import torch_numerics
+    from gpytorch.means import LinearMean
+
+    x = torch.linspace(0, 1, 12, dtype=torch.float64, device=device)[:, None]
+    x = torch.cat([x, x.square()], dim=-1)
+    y = torch.cat([torch.sin(4 * x[:, :1]), torch.cos(3 * x[:, :1])], dim=-1)
+    mean = LinearMean(input_size=2, bias=False).to(x)
+    mll = make_mll(x, y, mean_module=mean)
+    assert mean.weights.shape[0] == 2
+    assert mll.model._aug_batch_shape == torch.Size([2])
+    calls = []
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Shared weights cannot be split into independent rows")
+
+    def joint(*args, **kwargs):
+        calls.append(True)
+        raise RuntimeError("joint route verified")
+
+    monkeypatch.setattr(torch_numerics, "minimize_batched", forbidden)
+    monkeypatch.setattr(torch_numerics, "minimize_lbfgsb", joint)
+    with pytest.raises(RuntimeError, match="joint route verified"):
+        fit_native_gp(mll)
+    assert calls == [True]
