@@ -1,0 +1,2 @@
+# Reproduce native GP and BAX integration
+See the companion BAX repository's docs/native-numerics/patch2/RUNBOOK.md for the single supported qualification workflow, environment/revision checks, original observation replay hash, and CI sequence. The local CI-equivalent notebook runner is run_notebooks.py in this directory. Use the exact original 11-observation CSV; see README.md for its SHA-256. Preserve full scientific workload evidence, use FP64, and never initiate upstream CI without explicit authorization.

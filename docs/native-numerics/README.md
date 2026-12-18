@@ -89,3 +89,15 @@ per row. Invalid results trigger whole-batch rollback. The shared-parameter
 reference test compares joint SciPy and native fits from the same initial state,
 records retry counts, and checks one-sided NLL agreement at 1e-6. Retry trajectories
 may differ; successful termination alone is not a scientific accuracy certificate.
+
+### Phase 8 GP trial recovery
+
+See [escaped defect and reproduction](phase8-gp-recovery/README.md). Typed
+linear-operator numerical exceptions after a finite starting evaluation are
+rejected by native backtracking. Initial and unrelated exceptions propagate;
+exhausted native fitting retries raise instead of returning an untrained model.
+This targeted correction is not a new blanket guarantee for custom kernels.
+
+**Qualification update (2026-12-17):** See [GP recovery status](phase8-gp-recovery/README.md) and [acceptance evidence](phase8-gp-recovery/ACCEPTANCE.md). CPU/CUDA integrated and authenticated loopback qualification passed; comprehensive notebook qualification and CI are pending.
+
+- [Scientific qualification and application regression disposition](phase8-gp-recovery/SCIENTIFIC_DISPOSITION.md)

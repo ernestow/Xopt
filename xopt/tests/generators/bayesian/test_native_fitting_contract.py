@@ -6,7 +6,7 @@ import warnings
 
 import pytest
 import torch
-from botorch.exceptions import OptimizationWarning
+from botorch.exceptions import ModelFittingError, OptimizationWarning
 from botorch.models import SingleTaskGP
 from botorch.optim.core import OptimizationResult, OptimizationStatus
 from gpytorch import ExactMarginalLogLikelihood
@@ -104,16 +104,16 @@ def test_native_retry_and_rollback(mll, monkeypatch, persistent):
     constructor = StandardModelConstructor(train_method="native_lbfgs")
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        constructor._train_model(mll.model, mll)
+        if persistent:
+            with pytest.raises(ModelFittingError):
+                constructor._train_model(mll.model, mll)
+        else:
+            constructor._train_model(mll.model, mll)
     assert len(calls) == (5 if persistent else 2)
     assert len(resamples) == len(calls) - 1
     assert any(issubclass(w.category, OptimizationWarning) for w in caught)
     assert mll.training == persistent
     if persistent:
-        assert any(
-            "Model fitting failed. Returning untrained model." in str(w.message)
-            for w in caught
-        )
         for name, value in mll.state_dict().items():
             torch.testing.assert_close(value, before[name], rtol=0, atol=0)
 

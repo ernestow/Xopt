@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from functools import partial
+import logging
 from time import monotonic
 import warnings
 from math import isfinite
@@ -13,6 +14,10 @@ import torch
 from gpytorch.likelihoods.noise_models import HomoskedasticNoise
 from botorch.optim.closures import get_loss_closure, get_loss_closure_with_grads
 from botorch.optim.utils import get_parameters_and_bounds
+from linear_operator.utils.errors import NanError, NotPSDError
+
+
+logger = logging.getLogger(__name__)
 
 
 def fit_native_gp(
@@ -120,6 +125,51 @@ def fit_native_gp(
 
     snapshot = deepcopy(mll.state_dict())
     modes = [(module, module.training) for module in mll.modules()]
+    finite_start = False
+    rejected_trials = 0
+
+    def reject_trial(z, exc, *, batched=False):
+        nonlocal rejected_trials
+        # A numeric exception at the initial point is not a rejected trial.
+        # Preserve its original type and traceback for BoTorch / the caller.
+        if not finite_start:
+            raise exc
+        rejected_trials += 1
+        if rejected_trials == 1:
+            logger.warning(
+                "Native GP rejected an invalid %s trial on %s: %s: %s",
+                "batched" if batched else "joint",
+                device,
+                type(exc).__name__,
+                exc,
+            )
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(
+                    "Rejected raw GP parameter ranges: %s",
+                    {
+                        name: (float(p.detach().amin()), float(p.detach().amax()))
+                        for name, p in params.items()
+                    },
+                )
+        mll.zero_grad(set_to_none=True)
+        # The solvers already reject +inf objectives. Use a differentiable
+        # value with a zero derivative; never multiply inf or NaN by zero.
+        zero = torch.where(torch.isfinite(z), z, 0.0) * 0.0
+        return (zero.sum(dim=1) if batched else zero.sum()) + float("inf")
+
+    def note_valid(loss, gradient):
+        nonlocal finite_start
+        if not finite_start:
+            finite_start = bool(
+                torch.isfinite(loss).all() & torch.isfinite(gradient).all()
+            )
+
+    def record_rejections(message):
+        if rejected_trials:
+            message += f"; rejected {rejected_trials} invalid GP trial evaluation(s)"
+            logger.info(message)
+        return message
+
     try:
         if independent:
             batch_size = batch_shape.numel()
@@ -137,10 +187,19 @@ def fit_native_gp(
 
             def row_objective(z):
                 assign_rows(z)
-                loss = forward().reshape(batch_size)
+                try:
+                    loss = forward().reshape(batch_size)
+                except (NanError, NotPSDError) as exc:
+                    # The batched closure does not identify the bad row.
+                    # Reject this entire trial evaluation; the solver backs
+                    # off pending rows without inventing per-row scores.
+                    return reject_trial(z, exc, batched=True)
                 if loss.dtype != torch.float64 or loss.device != device:
                     raise ValueError("Native GP loss must be FP64 on the solver device")
-                grads = torch.autograd.grad(loss.sum(), tensors, allow_unused=True)
+                try:
+                    grads = torch.autograd.grad(loss.sum(), tensors, allow_unused=True)
+                except (NanError, NotPSDError) as exc:
+                    return reject_trial(z, exc, batched=True)
                 if any(
                     g is not None and (g.dtype != torch.float64 or g.device != device)
                     for g in grads
@@ -154,6 +213,7 @@ def fit_native_gp(
                         for p, g in zip(tensors, grads)
                     ]
                 )
+                note_valid(loss, gradient)
                 return loss.detach() + ((z - z.detach()) * gradient).sum(dim=1)
 
             result = minimize_batched(
@@ -172,7 +232,7 @@ def fit_native_gp(
                 if failed
                 else OptimizationStatus.SUCCESS
             )
-            message = f"Native GP batch statuses: {codes}"
+            message = record_rejections(f"Native GP batch statuses: {codes}")
             if (
                 not isinstance(result.fun, torch.Tensor)
                 or result.fun.shape != (batch_size,)
@@ -207,7 +267,10 @@ def fit_native_gp(
 
         def objective(z):
             assign(z)
-            loss, grads = closure()
+            try:
+                loss, grads = closure()
+            except (NanError, NotPSDError) as exc:
+                return reject_trial(z, exc)
             loss = loss.sum()
             if loss.dtype != torch.float64 or loss.device != device:
                 raise ValueError("Native GP loss must be FP64 on the solver device")
@@ -228,6 +291,7 @@ def fit_native_gp(
             )
             # The BoTorch closure differentiates module parameters, not z.
             # Supply its exact first derivative to the vector solver.
+            note_valid(loss, gradient)
             return loss.detach() + ((z - z.detach()) * gradient).sum()
 
         result = minimize_lbfgsb(
@@ -244,7 +308,7 @@ def fit_native_gp(
             if result.message == "ITERATION_LIMIT"
             else OptimizationStatus.FAILURE
         )
-        message = result.message
+        message = record_rejections(result.message)
         if not isfinite(result.fun) or not valid_result(
             result.x, result.fun, result.grad, torch.cat(lower), torch.cat(upper)
         ):
