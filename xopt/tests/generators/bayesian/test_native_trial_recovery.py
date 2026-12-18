@@ -127,9 +127,7 @@ def test_batched_trial_recovery(device, monkeypatch):
         return (p - target).square().reshape(2, -1).sum(dim=1)
 
     monkeypatch.setattr(native, "get_loss_closure", lambda _: forward)
-    result = native.fit_native_gp(
-        mll, parameters={"model.mean_module.raw_constant": p}
-    )
+    result = native.fit_native_gp(mll, parameters={"model.mean_module.raw_constant": p})
     assert result.status == OptimizationStatus.SUCCESS
     assert rejected and "rejected" in result.message
     torch.testing.assert_close(p, target, atol=1e-6, rtol=0)

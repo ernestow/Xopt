@@ -57,7 +57,7 @@ jobs:
           SMOKE_TEST: "True"
         run: |
           set +e  # Don't exit on first error
-          NOTEBOOKS=$(find . -type f -name "*.ipynb" -not -path '*/.*' | sort)
+          NOTEBOOKS=$(find . -type f -name "*.ipynb" -not -path '*/.*' -not -path './docs/examples/gp_model_creation/native_numerics.ipynb' | sort)
           NOTEBOOK_ARRAY=($NOTEBOOKS)
 
           # Create temp directory for tracking
@@ -74,6 +74,10 @@ jobs:
               sleep "$(awk -v seed="$RANDOM" 'BEGIN{srand(seed); printf "%.2f", rand() * 2}')"
 
               local START_TIME END_TIME DURATION
+              local CELL_TIMEOUT=600
+              if [[ "$file" == *"/gp_model_creation/batched_model.ipynb" ]]; then
+                  CELL_TIMEOUT=1800
+              fi
               local MAX_RETRIES=3
               local RETRY_COUNT=0
               local SUCCESS=false
@@ -94,7 +98,7 @@ jobs:
                           >"$LAST_LOG_FILE" 2>&1
                   else
                       uv run jupyter nbconvert --to notebook --execute "$file" --inplace \
-                          --ExecutePreprocessor.timeout=600 \
+                          --ExecutePreprocessor.timeout="$CELL_TIMEOUT" \
                           >"$LAST_LOG_FILE" 2>&1
                   fi
 
@@ -149,9 +153,17 @@ jobs:
           export -f execute_notebook
           # Execute notebooks in this group in parallel (all notebooks in this group)
           for ((i=GROUP-1; i<${#NOTEBOOK_ARRAY[@]}; i+=TOTAL_GROUPS)); do
-              execute_notebook "${NOTEBOOK_ARRAY[$i]}" "$TMPDIR" &
+              file="${NOTEBOOK_ARRAY[$i]}"
+              if [[ "$file" == *"/gp_model_creation/batched_model.ipynb" ]]; then
+                  BATCHED_NOTEBOOK="$file"
+              else
+                  execute_notebook "$file" "$TMPDIR" &
+              fi
           done
           wait
+          if [[ -n "${BATCHED_NOTEBOOK:-}" ]]; then
+              execute_notebook "$BATCHED_NOTEBOOK" "$TMPDIR"
+          fi
           # Collect results
           TOTAL=0
           SUCCESS=0

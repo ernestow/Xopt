@@ -102,7 +102,12 @@ def main():
         REQUIRE_NATIVE_NUMERICS="1",
         SMOKE_TEST="True",
     )
-    for key in ("XOPT_HTTP_GENERATOR_TOKEN", "XOPT_TOKEN_FILE", "XOPT_HTTP_URL", "XOPT_REMOTE_URL"):
+    for key in (
+        "XOPT_HTTP_GENERATOR_TOKEN",
+        "XOPT_TOKEN_FILE",
+        "XOPT_HTTP_URL",
+        "XOPT_REMOTE_URL",
+    ):
         env.pop(key, None)
     base.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix="phase8-closeout-notebooks-", dir=base))
@@ -110,10 +115,13 @@ def main():
     print("Evidence directory:", out, flush=True)
     (out / "revisions.json").write_text(
         json.dumps(
-            {key: git(repo, "rev-parse", "HEAD").decode().strip()
-             for key, repo in (("xopt", xopt), ("bax", bax), ("numerics", numerics))},
+            {
+                key: git(repo, "rev-parse", "HEAD").decode().strip()
+                for key, repo in (("xopt", xopt), ("bax", bax), ("numerics", numerics))
+            },
             indent=2,
-        ) + "\n"
+        )
+        + "\n"
     )
     passed = False
     try:
@@ -124,9 +132,18 @@ def main():
             env["JUPYTER_PATH"] = str(kernel / "share/jupyter")
             env["JUPYTER_CONFIG_DIR"] = str(Path(tmp) / "jupyter-config")
             subprocess.run(
-                [sys.executable, "-m", "ipykernel", "install",
-                 "--prefix", str(kernel), "--name", "python3"],
-                env=env, check=True,
+                [
+                    sys.executable,
+                    "-m",
+                    "ipykernel",
+                    "install",
+                    "--prefix",
+                    str(kernel),
+                    "--name",
+                    "python3",
+                ],
+                env=env,
+                check=True,
             )
             # The existing HTTP helper uses an isolated temporary directory.
             # On this disposable copy only, retain its executed notebook as well.
@@ -135,13 +152,18 @@ def main():
             marker = "                return result.returncode"
             if original.count(marker) != 1:
                 raise RuntimeError("Unexpected HTTP notebook helper")
-            helper.write_text(original.replace(marker,
-                "                if (Path(tmp) / notebook.name).is_file():\n"
-                "                    import shutil\n"
-                "                    shutil.copy2(Path(tmp) / notebook.name, os.environ['PHASE8_EXECUTED'])\n"
-                + marker))
+            helper.write_text(
+                original.replace(
+                    marker,
+                    "                if (Path(tmp) / notebook.name).is_file():\n"
+                    "                    import shutil\n"
+                    "                    shutil.copy2(Path(tmp) / notebook.name, os.environ['PHASE8_EXECUTED'])\n"
+                    + marker,
+                )
+            )
             notebooks = sorted(
-                p.relative_to(work) for p in work.rglob("*.ipynb")
+                p.relative_to(work)
+                for p in work.rglob("*.ipynb")
                 if not any(part.startswith(".") for part in p.relative_to(work).parts)
             )
             if not notebooks:
@@ -159,18 +181,39 @@ def main():
                 log.parent.mkdir(parents=True, exist_ok=True)
                 if rel.name in HTTP and rel.parent.name == "remote_generator":
                     env["PHASE8_EXECUTED"] = str(dest)
-                    cmd = [sys.executable, str(helper), str(rel), "--runner", "python", "--timeout", "600"]
+                    cmd = [
+                        sys.executable,
+                        str(helper),
+                        str(rel),
+                        "--runner",
+                        "python",
+                        "--timeout",
+                        "600",
+                    ]
                 else:
-                    cmd = [sys.executable, "-m", "jupyter", "nbconvert", "--to", "notebook",
-                           "--execute", str(rel), "--output", rel.name,
-                           "--output-dir", str(dest.parent),
-                           "--ExecutePreprocessor.kernel_name=python3",
-                           "--ExecutePreprocessor.timeout=600"]
+                    cmd = [
+                        sys.executable,
+                        "-m",
+                        "jupyter",
+                        "nbconvert",
+                        "--to",
+                        "notebook",
+                        "--execute",
+                        str(rel),
+                        "--output",
+                        rel.name,
+                        "--output-dir",
+                        str(dest.parent),
+                        "--ExecutePreprocessor.kernel_name=python3",
+                        "--ExecutePreprocessor.timeout=600",
+                    ]
                 rc = run(cmd, work, env, log)
                 if rc == 0 and not dest.is_file():
                     rc = 99
                 with stats.open("a") as stream:
-                    stream.write(f"{rel}\t{rc}\t{time.monotonic()-started:.2f}\t{dest.is_file()}\n")
+                    stream.write(
+                        f"{rel}\t{rc}\t{time.monotonic() - started:.2f}\t{dest.is_file()}\n"
+                    )
                 print(f"{rel}: {'PASS' if rc == 0 else 'FAIL'}", flush=True)
             rows = stats.read_text().splitlines()[1:]
             passed = len(rows) == len(notebooks) and all(
@@ -189,13 +232,22 @@ def main():
     finally:
         (out / "return-code.txt").write_text("0\n" if passed else "1\n")
         manifest = out / "SHA256SUMS"
-        manifest.write_text("".join(
-            f"{hashlib.sha256(p.read_bytes()).hexdigest()}  ./{p.relative_to(out)}\n"
-            for p in sorted(out.rglob("*")) if p.is_file() and p != manifest
-        ))
-        archive = shutil.make_archive(str(out), "gztar", root_dir=out.parent, base_dir=out.name)
+        manifest.write_text(
+            "".join(
+                f"{hashlib.sha256(p.read_bytes()).hexdigest()}  ./{p.relative_to(out)}\n"
+                for p in sorted(out.rglob("*"))
+                if p.is_file() and p != manifest
+            )
+        )
+        archive = shutil.make_archive(
+            str(out), "gztar", root_dir=out.parent, base_dir=out.name
+        )
         print("Evidence archive:", archive, flush=True)
-        print("SHA256:", hashlib.sha256(Path(archive).read_bytes()).hexdigest(), flush=True)
+        print(
+            "SHA256:",
+            hashlib.sha256(Path(archive).read_bytes()).hexdigest(),
+            flush=True,
+        )
     return 0 if passed else 1
 
 

@@ -1,4 +1,5 @@
 """Replay the captured 11 observations with the exact BAX covariance structure."""
+
 import argparse
 from pathlib import Path
 import json
@@ -35,15 +36,21 @@ def run(mode, device, data):
             try:
                 return closure(*a, **k)
             except Exception as exc:
-                faults.append({
-                    "type": type(exc).__name__, "message": str(exc),
-                    "raw_parameters": {
-                        name: [float(v) if math.isfinite(float(v)) else str(float(v))
-                               for v in p.detach().flatten()]
-                        for name, p in mll.named_parameters()
-                    },
-                })
+                faults.append(
+                    {
+                        "type": type(exc).__name__,
+                        "message": str(exc),
+                        "raw_parameters": {
+                            name: [
+                                float(v) if math.isfinite(float(v)) else str(float(v))
+                                for v in p.detach().flatten()
+                            ]
+                            for name, p in mll.named_parameters()
+                        },
+                    }
+                )
                 raise
+
         return wrapped
 
     def loss(mll):
@@ -64,25 +71,39 @@ def run(mode, device, data):
 
     StandardModelConstructor._train_model = train
     native.get_loss_closure_with_grads = capture_closure
-    report = {"mode": mode, "device": device, "initial_nll": initial,
-              "final_nll": final, "native_closure_faults": faults if mode != "scipy" else None}
+    report = {
+        "mode": mode,
+        "device": device,
+        "initial_nll": initial,
+        "final_nll": final,
+        "native_closure_faults": faults if mode != "scipy" else None,
+    }
     try:
         constructor = StandardModelConstructor(
-            covar_modules=covars, use_low_noise_prior=True,
+            covar_modules=covars,
+            use_low_noise_prior=True,
             train_method="lbfgs" if mode == "scipy" else "native_lbfgs",
         )
         fitted = constructor.build_model(
-            ["x0", "x1"], ["xrms_sq", "yrms_sq"], data,
+            ["x0", "x1"],
+            ["xrms_sq", "yrms_sq"],
+            data,
             input_bounds={"x0": [-1, 0.5], "x1": [-5, 5]},
-            dtype=torch.float64, device=device,
+            dtype=torch.float64,
+            device=device,
         )
         assert all(not m.training for m in fitted.models)
-        assert all(p.dtype == torch.float64 and p.device.type == device
-                   and torch.isfinite(p).all() for p in fitted.parameters())
+        assert all(
+            p.dtype == torch.float64
+            and p.device.type == device
+            and torch.isfinite(p).all()
+            for p in fitted.parameters()
+        )
         with torch.no_grad():
             prediction = fitted.posterior(
-                torch.tensor([[0.0, 0.0], [0.2, 1.0]],
-                             dtype=torch.float64, device=device)
+                torch.tensor(
+                    [[0.0, 0.0], [0.2, 1.0]], dtype=torch.float64, device=device
+                )
             )
         for v in (prediction.mean, prediction.variance):
             assert v.dtype == torch.float64 and v.device.type == device
@@ -111,8 +132,18 @@ if __name__ == "__main__":
     reports = [run(a.mode, d, data) for d in ("cpu", "cuda")]
     a.output.write_text(json.dumps(reports, indent=2, allow_nan=False) + "\n")
     for r in reports:
-        print(r["device"], r["status"], r["initial_nll"], r["final_nll"],
-              "closure exceptions:", (len(r["native_closure_faults"]) if r["native_closure_faults"] is not None else "not instrumented"))
+        print(
+            r["device"],
+            r["status"],
+            r["initial_nll"],
+            r["final_nll"],
+            "closure exceptions:",
+            (
+                len(r["native_closure_faults"])
+                if r["native_closure_faults"] is not None
+                else "not instrumented"
+            ),
+        )
     # Baseline replay is diagnostic: the full failed adaptive notebook is the
     # original reproducer. A fresh fit on the same data may take another path.
     if a.mode == "native":

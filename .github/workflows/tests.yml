@@ -27,6 +27,19 @@ jobs:
       contents: read
       id-token: write
     runs-on: ${{ matrix.os }}
+    env:
+      # Native integration has a separate private CI gate.
+      PYTEST_ADDOPTS: >-
+        --ignore=xopt/tests/generators/bayesian/test_native_closeout.py
+        --ignore=xopt/tests/generators/bayesian/test_native_constructor_acceptance.py
+        --ignore=xopt/tests/generators/bayesian/test_native_final_guards.py
+        --ignore=xopt/tests/generators/bayesian/test_native_fitting_contract.py
+        --ignore=xopt/tests/generators/bayesian/test_native_numerics.py
+        --ignore=xopt/tests/generators/bayesian/test_native_scientific.py
+        --ignore=xopt/tests/generators/bayesian/test_native_trial_recovery.py
+        --deselect=xopt/tests/generators/remote/test_http_generator.py::test_native_numerics_remote
+        --deselect=xopt/tests/generators/remote/test_http_generator.py::test_native_cuda_http_server
+        --deselect=xopt/tests/generators/remote/test_http_generator.py::test_train_config_http_roundtrip[native_lbfgs]
     strategy:
       fail-fast: false
       matrix:
@@ -102,8 +115,16 @@ jobs:
           uv run coverage xml -o coverage.xml
 
       - name: Upload coverage to Codecov
+        if: github.repository == 'xopt-org/Xopt'
         uses: codecov/codecov-action@v7.0.0
         with:
           use_oidc: true
           files: coverage.xml
           fail_ci_if_error: true
+
+      - name: Preserve personal fork coverage
+        if: always() && github.repository == 'ernestow/Xopt'
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: coverage-${{ matrix.os }}-${{ matrix.python-version }}
+          path: coverage.xml
